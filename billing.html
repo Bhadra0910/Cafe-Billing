@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Receipt</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background-color: #C9A4A0;
+    background-image: radial-gradient(rgba(255,247,242,.35) 2px, transparent 2.5px);
+    background-size: 28px 28px;
+    min-height: 100vh;
+    color: #000;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 13.5px;
+    line-height: 1.45;
+    padding: 24px 10px;
+    overflow-x: hidden;
+  }
+  #printable-receipt {
+    width: 100%;
+    max-width: 320px;
+    margin: 0 auto;
+    background: #FFF;
+    padding: 22px 16px;
+    box-shadow: 6px 7px 0 rgba(75,46,43,.25);
+    animation: feed .9s cubic-bezier(.25,.7,.3,1) both;
+  }
+  h1 { font-size: 20px; text-align: center; overflow-wrap: anywhere; }
+  .r-center { text-align: center; }
+  #receipt-mode { font-weight: 700; margin-top: 4px; }
+  .r-rule { border-top: 1.5px dashed #000; margin: 8px 0; }
+  .r-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .r-row span:first-child { min-width: 0; overflow-wrap: anywhere; }
+  .r-row span:last-child { white-space: nowrap; text-align: right; }
+  #receipt-items { list-style: none; }
+  .r-total { font-weight: 700; font-size: 18px; }
+  .r-thanks { margin-top: 12px; }
+  .r-empty { text-align: center; padding: 10px 0; }
+  [hidden] { display: none !important; }
+
+  @keyframes feed { from { opacity: 0; transform: translateY(-40px); } to { opacity: 1; transform: translateY(0); } }
+
+  @media (prefers-reduced-motion: reduce) {
+    #printable-receipt { animation: none; }
+  }
+
+  @media print {
+    @page { margin: 0; }
+    html, body { background: #fff !important; }
+    body { padding: 0; min-height: 0; overflow: visible; }
+    #printable-receipt, #printable-receipt * {
+      color: #000 !important;
+      background: #fff !important;
+      box-shadow: none !important;
+      animation: none !important;
+      transform: none !important;
+    }
+    #printable-receipt { width: 80mm; max-width: 100%; margin: 0 auto; padding: 4mm; font-size: 13px; }
+    .r-row { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+  <main id="printable-receipt" aria-label="Receipt">
+    <h1 id="shop-name"></h1>
+    <p class="r-center" id="shop-address"></p>
+    <p class="r-center" id="shop-tel"></p>
+    <p class="r-center" id="receipt-mode"></p>
+    <div class="r-rule"></div>
+    <div class="r-row"><span id="receipt-date"></span><span id="receipt-time"></span></div>
+    <div class="r-rule"></div>
+    <div class="r-row"><span>Item</span><span>Rate</span></div>
+    <ul id="receipt-items"></ul>
+    <div class="r-rule"></div>
+    <div class="r-row r-total"><span>Total</span><span id="receipt-total"></span></div>
+    <div class="r-rule"></div>
+    <div id="payment-rows" hidden>
+      <div class="r-row"><span>Cash</span><span id="receipt-cash"></span></div>
+      <div class="r-row"><span>Change</span><span id="receipt-change"></span></div>
+    </div>
+    <p class="r-center r-thanks">Thank You and Visit Again</p>
+  </main>
+
+<script>
+  "use strict";
+
+  /* ---------- Shop header: edit these ---------- */
+  const SHOP_NAME = "Coffee Shop";
+  const SHOP_ADDRESS = "Panampillynagar, Edward road";
+  const SHOP_TEL = "234579";
+
+  /* Names, ids and prices must match MENU_ITEMS in index.html */
+  const MENU_ITEMS = [
+    { id: "tea",     name: "Tea",                price: 20 },
+    { id: "coffee",  name: "Coffee",             price: 40 },
+    { id: "lemon",   name: "Lemonade",           price: 35 },
+    { id: "orange",  name: "Orange Juice",       price: 50 },
+    { id: "pastry",  name: "Chocolate Pastry",   price: 75 },
+    { id: "cookies", name: "Choco Chip Cookies", price: 45 },
+    { id: "choc",    name: "Chocolates",         price: 30 }
+  ];
+
+  const PAGE1_KEY = "cafe-bill-draft-v2"; // what index.html actually saves
+  const ALT_KEY = "cafe_bill_state";      // { items, mode, cashReceived, updatedAt }
+  const MODES = ["Dine In", "Takeaway"];
+  const MAX_QTY = 999;
+  const $ = (id) => document.getElementById(id);
+
+  const toPaise = (rupees) => Math.round(rupees * 100);
+  const plain = (paise) => (paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const pad = (n) => String(n).padStart(2, "0");
+
+  function readJSON(key) {
+    try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; }
+  }
+
+  // Accepts [{ id, qty }], [{ name, qty }] or { "Tea": 2 }
+  function toLines(raw) {
+    const list = Array.isArray(raw)
+      ? raw
+      : raw && typeof raw === "object" ? Object.entries(raw).map(([id, qty]) => ({ id, qty })) : [];
+    const lines = [];
+    list.forEach((entry) => {
+      if (!entry) return;
+      const item = MENU_ITEMS.find((m) => m.id === entry.id || m.name === entry.name || m.name === entry.id);
+      const qty = Number(entry.qty !== undefined ? entry.qty : entry.quantity);
+      if (item && Number.isInteger(qty) && qty > 0 && qty <= MAX_QTY) lines.push({ item, qty });
+    });
+    return lines;
+  }
+
+  function loadOrder() {
+    const saved = readJSON(PAGE1_KEY) || readJSON(ALT_KEY) || {};
+    const cashRaw = saved.cash !== undefined ? saved.cash : saved.cashReceived;
+    const cash = cashRaw === undefined || cashRaw === null || cashRaw === "" ? NaN : Number(cashRaw);
+    return {
+      lines: toLines(saved.lines || saved.items),
+      mode: MODES.includes(saved.mode) ? saved.mode : MODES[0],
+      cash: Number.isFinite(cash) ? toPaise(cash) : null
+    };
+  }
+
+  function addRow(list, left, right) {
+    const row = document.createElement("li");
+    row.className = "r-row";
+    const name = document.createElement("span");
+    name.textContent = left;
+    const amount = document.createElement("span");
+    amount.textContent = right;
+    row.append(name, amount);
+    list.appendChild(row);
+  }
+
+  function render() {
+    const order = loadOrder();
+    const total = order.lines.reduce((sum, l) => sum + toPaise(l.item.price) * l.qty, 0);
+    // Cash and Change print only when the cash covers a non-empty bill
+    const paid = order.lines.length > 0 && order.cash !== null && order.cash >= total;
+
+    const list = $("receipt-items");
+    list.textContent = "";
+    order.lines.forEach((l) => {
+      addRow(list, l.item.name + (l.qty > 1 ? ` x${l.qty}` : ""), plain(toPaise(l.item.price) * l.qty));
+    });
+    if (!order.lines.length) {
+      const row = document.createElement("li");
+      row.className = "r-empty";
+      row.textContent = "No items yet";
+      list.appendChild(row);
+    }
+
+    $("receipt-mode").textContent = order.mode;
+    $("receipt-total").textContent = "₹" + plain(total);
+    $("payment-rows").hidden = !paid;
+    $("receipt-cash").textContent = paid ? plain(order.cash) : "";
+    $("receipt-change").textContent = paid ? plain(order.cash - total) : "";
+  }
+
+  function renderClock() {
+    const now = new Date();
+    $("receipt-date").textContent = `${pad(now.getDate())}-${pad(now.getMonth() + 1)}-${now.getFullYear()}`;
+    $("receipt-time").textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  }
+
+  function refresh() {
+    render();
+    renderClock();
+  }
+
+  window.addEventListener("beforeprint", refresh);
+  window.addEventListener("storage", refresh);
+  window.addEventListener("pageshow", (e) => { if (e.persisted) refresh(); });
+
+  $("shop-name").textContent = SHOP_NAME;
+  $("shop-address").textContent = SHOP_ADDRESS;
+  $("shop-tel").textContent = "Tel : " + SHOP_TEL;
+  refresh();
+  setInterval(renderClock, 1000);
+</script>
+</body>
+</html>
